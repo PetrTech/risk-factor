@@ -1,5 +1,6 @@
 local Players = game:GetService("Players")
 local ServerScriptService = game:GetService("ServerScriptService")
+
 local GameClass = require("../Classes/Game")
 
 --[=[
@@ -13,17 +14,21 @@ export type RoomFilter = {
 	WaitingOnly: boolean,
 }
 
+function RoomService.Init()
+	print("<RoomService> INIT")
+end
+
 --[=[
     Looks up a game type's ModuleScript.
 ]=]
 function RoomService.GetGameTypeScript(gameType: string): ModuleScript?
-    local instance = ServerScriptService.Server.Games:FindFirstChild(gameType)
+	local instance = ServerScriptService.Server.Games:FindFirstChild(gameType)
 
-    if instance and instance:IsA("ModuleScript") then
-        return instance
-    end
+	if instance and instance:IsA("ModuleScript") then
+		return instance
+	end
 
-    return nil
+	return nil
 end
 
 --[=[
@@ -37,6 +42,19 @@ function RoomService.IsPlayerInRoom(player: Player): boolean
 	end
 
 	return false
+end
+
+--[=[
+    Gets the active game instance a player is currently in.
+]=]
+function RoomService.GetPlayerGame(player: Player): GameClass.GameObject?
+	for _, room in ipairs(RoomService.Games) do
+		if table.find(room.Players, player) then
+			return room
+		end
+	end
+
+	return nil
 end
 
 --[=[
@@ -65,7 +83,7 @@ function RoomService.CreateGame(player: Player, dto: GameClass.GameCreationDTO):
 	-- Creates a game and saves its record
 	local newGame: GameClass.GameObject = gameTypeClass.new(newDTO)
 
-    -- Add an OnEnded event
+	-- Add an OnEnded event
 	newGame.OnEnded = function(game)
 		local index = table.find(RoomService.Games, game)
 
@@ -73,7 +91,7 @@ function RoomService.CreateGame(player: Player, dto: GameClass.GameCreationDTO):
 			table.remove(RoomService.Games, index)
 		end
 	end
-    
+
 	table.insert(RoomService.Games, newGame)
 
 	print(`{newGame.Owner.DisplayName} (@{newGame.Owner.Name}) created a {newGame.GameType} game with ID {newGame.Id}`)
@@ -100,41 +118,39 @@ function RoomService.JoinGame(player: Player, id: string): boolean
 end
 
 function RoomService.LeaveGame(player: Player)
-	if not RoomService.IsPlayerInRoom(player) then
-		warn(`{player.DisplayName} (@{player.Name}) tried leaving a game.\nRejection reason: Player is not in a room.`)
-		return
-	end
+    local room = RoomService.GetPlayerGame(player)
+    if not room then
+        warn(`{player.DisplayName} (@{player.Name}) tried leaving a game.\nRejection reason: Player is not in a room.`)
+        return
+    end
 
-	local room = nil
-	for i, r in RoomService.Games do
-		if table.find(r.Players, player) then
-			room = r
-			break
-		end
-	end
-
-	room:Leave(player)
+    if typeof(room.Leave) == "function" then
+        room:Leave(player)
+    else
+        warn(`Room {room.Id} ({room.GameType}) is missing :Leave(); falling back to :PlayerRemoving()`)
+        room:PlayerRemoving(player)
+    end
 end
 
 --[=[
     Gets all rooms (allows use of a filter).
 ]=]
 function RoomService.GetRooms(lookupFilter: RoomFilter): { GameClass.GameObject }
-    local filteredRooms = {}
+	local filteredRooms = {}
 
-    for _, room in ipairs(RoomService.Games) do
-        if room.State == "ended" then
-            continue
-        end
+	for _, room in ipairs(RoomService.Games) do
+		if room.State == "ended" then
+			continue
+		end
 
-        if lookupFilter.WaitingOnly and room.State ~= "waiting" then
-            continue
-        end
+		if lookupFilter.WaitingOnly and room.State ~= "waiting" then
+			continue
+		end
 
-        table.insert(filteredRooms, room)
-    end
+		table.insert(filteredRooms, room)
+	end
 
-    return filteredRooms
+	return filteredRooms
 end
 
 --[=[
@@ -152,12 +168,12 @@ end
 
 -- Handle players leaving the game.
 Players.PlayerRemoving:Connect(function(player)
-    for _, room in ipairs(RoomService.Games) do
-        if table.find(room.Players, player) then
-            room:PlayerRemoving(player)
-            break
-        end
-    end
+	for _, room in ipairs(RoomService.Games) do
+		if table.find(room.Players, player) then
+			room:PlayerRemoving(player)
+			break
+		end
+	end
 end)
 
 return RoomService

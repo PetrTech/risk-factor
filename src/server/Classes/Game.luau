@@ -1,5 +1,7 @@
 local HttpService = game:GetService("HttpService")
 
+local NetRooms = require("@game/ReplicatedStorage/Shared/Net/Rooms")
+
 --[[
     This is the base class for all game types. On its own, it does nothing other than
     move players into a logical game.
@@ -74,6 +76,11 @@ function Game:PlayerRemoving(player: Player)
 	if player == self.Owner then
 		self.Owner = self.Players[math.random(#self.Players)]
 	end
+
+	-- Notify clients
+	for _, p in self.Players do
+		NetRooms.PlayerLeft:FireClient(p, player.Name, self.Owner)
+	end
 end
 
 --[=[
@@ -99,6 +106,11 @@ function Game:Join(player: Player): boolean
 
 	table.insert(self.Players, player)
 	self:PlayerJoined(player)
+
+	-- Notify clients
+	for _, p in self.Players do
+		NetRooms.PlayerJoined:FireClient(p, player)
+	end
 
 	return true
 end
@@ -131,9 +143,13 @@ function Game:Start(): boolean
 	-- Autofill logic
 	if #self.Players < self.PlayerCount then
 		if self.AutoFill then
-			-- Fill all spaces with bots
+			local i = 0
+			repeat
+				table.insert(self.Players, "BOT" .. i)
+				i+=1
+			until #self.Players == self.PlayerCount
 		elseif not self.AutoFill and #self.Players == 1 then
-			-- Fill at least one bot for the player
+			table.insert(self.Players, "BOT0")
 		end
 	end
 

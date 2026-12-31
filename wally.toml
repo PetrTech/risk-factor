@@ -1,0 +1,11 @@
+[package]
+name = "skylake/game"
+version = "0.1.0"
+registry = "https://github.com/UpliftGames/wally-index"
+realm = "shared"
+
+[dependencies]
+t = "osyrisrblx/t@3.1.1"
+fusion = "elttob/fusion@0.3.0"
+packet = "rajden28/packet@1.7.3"
+toned = "astrealrblx/toned@0.1.3"

@@ -1,3 +1,4 @@
+local HttpService = game:GetService("HttpService")
 local Card = require("./Card")
 
 local Hand = {}
@@ -5,12 +6,20 @@ Hand.__index = Hand
 
 export type HandObject = {
 	Cards: { Card.CardObject },
+	CardIds: { string },
 	Size: number,
 	DiscardDisabled: boolean,
 	CanPerformActions: boolean,
 	DrawCallback: (number) -> boolean,
 	PlayCallback: ({ Card.CardObject }, { number }) -> boolean,
 }
+
+local function ensureCardId(card: Card.CardObject): string
+	if typeof(card.Id) ~= "string" or card.Id == "" then
+		card.Id = HttpService:GenerateGUID(false)
+	end
+	return card.Id
+end
 
 function Hand.new(
 	handSize: number,
@@ -25,6 +34,7 @@ function Hand.new(
 	local self = setmetatable({}, Hand)
 
 	self.Cards = {}
+	self.CardIds = {}
 	self.Size = handSize
 	self.DiscardDisabled = false
 	self.CanPerformActions = false
@@ -34,13 +44,22 @@ function Hand.new(
 	return self
 end
 
--- Changes the size of the hand.
+-- Keeps CardIds aligned with Cards if added externally
+function Hand:SyncIds()
+	local ids = {}
+	for i, card in ipairs(self.Cards) do
+		ids[i] = ensureCardId(card)
+	end
+	self.CardIds = ids
+end
+
+-- Changes the size of the hand
 function Hand:Resize(handSize: number)
 	handSize = math.max(6, math.floor(handSize or 6))
 	self.Size = handSize
 end
 
--- Validates indices and returns them sorted in ascending order.
+-- Validates indices and returns them sorted in ascending order
 function Hand:ValidateIndices(cardIdx: { number }, maxAmount: number?)
 	if #cardIdx == 0 then
 		warn("Attempted to select zero cards.")
@@ -75,7 +94,7 @@ function Hand:ValidateIndices(cardIdx: { number }, maxAmount: number?)
 end
 
 --[=[
-    Removes selected cards.
+    Removes selected cards and their matching GUIDs.
 ]=]
 function Hand:RemoveCards(cardIdx: { number })
 	local indices = self:ValidateIndices(cardIdx)
@@ -84,6 +103,8 @@ function Hand:RemoveCards(cardIdx: { number })
 		return nil
 	end
 
+	self:SyncIds()
+
 	local removedCards = {}
 
 	for _, index in ipairs(indices) do
@@ -91,20 +112,23 @@ function Hand:RemoveCards(cardIdx: { number })
 	end
 
 	for i = #indices, 1, -1 do
-		table.remove(self.Cards, indices[i])
+		local idx = indices[i]
+		table.remove(self.Cards, idx)
+		table.remove(self.CardIds, idx)
 	end
 
 	return removedCards
 end
 
 --[=[
-    Clears the hand
+    Clears the hand and its GUIDs.
 ]=]
 function Hand:Clear()
-    local removedCards = self.Cards
-    self.Cards = {}
+	local removedCards = self.Cards
+	self.Cards = {}
+	self.CardIds = {}
 
-    return removedCards
+	return removedCards
 end
 
 --[=[
@@ -177,14 +201,14 @@ function Hand:Play(cardIdx: { number })
 		table.insert(cards, self.Cards[index])
 	end
 
-	-- Process first.
+	-- Process
 	local success = self.PlayCallback(cards, indices)
 
 	if not success then
 		return
 	end
 
-	-- Remove played cards after a successful play.
+	-- Remove played cards after a successful play
 	local removedCards = self:RemoveCards(indices)
 
 	if not removedCards then

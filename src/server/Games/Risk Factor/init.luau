@@ -1,11 +1,18 @@
+local HttpService = game:GetService("HttpService")
+
 local Game = require("../Classes/Game")
 local Hand = require("@self/Hand")
 local Evaluator = require("@self/Evaluator")
 local Deck = require("@self/Deck")
+local Bot = require("@self/Bot")
 local Card = require("@self/Card")
+
+local NetRiskFactor = require("@game/ReplicatedStorage/Shared/Net/Game_RiskFactor")
+local NetCommon = require("@game/ReplicatedStorage/Shared/Net/Common")
 
 local RiskFactor = {}
 RiskFactor.__index = RiskFactor
+setmetatable(RiskFactor, { __index = Game })
 
 --[=[
     Game constructor
@@ -16,12 +23,13 @@ function RiskFactor.new(dto: Game.GameCreationDTO)
 	self.playerData = {}
 	self.gameData = {
 		MaxRiskBeforeLoss = 25,
-		MaximumRoundTime = 30,
+		MaximumRoundTime = 10,
 	}
 
 	self.deck = nil
 
 	self._playerOrder = {}
+	self._botThreads = {}
 	self._playersCommitted = 0
 	self._roundThread = nil
 	self._gameShouldEnd = false
@@ -60,6 +68,8 @@ function RiskFactor:DrawCards(player: Player, amount: number): boolean
 		table.insert(data.Hand.Cards, card)
 	end
 
+	self:SyncPlayerState(player)
+
 	return #drawnCards == amountToDraw
 end
 
@@ -84,6 +94,10 @@ local function handleCardPlay(self, player: Player, cards: { Card.CardObject }, 
 
 	self._playersCommitted += 1
 
+	if typeof(player) ~= "string" then -- Bots don't need to know the game state
+		NetRiskFactor.Scored:FireClient(player, evaluation)
+	end
+
 	return true
 end
 
@@ -95,6 +109,10 @@ function RiskFactor:Run()
 
 	for _, player in ipairs(self.Players) do
 		table.insert(self._playerOrder, player)
+
+		if not Bot.IsBot(player) then
+			NetRiskFactor.GameStarted:FireClient(player, self.gameData, self.Players)
+		end
 
 		local hand
 
@@ -109,10 +127,11 @@ function RiskFactor:Run()
 			QueuedScore = 0,
 			Committed = false,
 			Hand = hand,
+			HandIds = {},
 			Trumps = {},
 		}
 
-		-- Deal the initial hand.
+		-- Deal the initial hand
 		self:DrawCards(player, hand.Size)
 
 		hand.CanPerformActions = true
@@ -128,6 +147,41 @@ end
 ]=]
 function RiskFactor:StartRounds()
 	while not self._gameShouldEnd and not self._destroying do
+		for _, player in ipairs(self._playerOrder) do
+			self:SyncPlayerState(player)
+		end
+
+		-- Hide countdown by setting it to 0
+		for _, player in ipairs(self._playerOrder) do
+			if typeof(player) == "string" then
+				continue
+			end
+			NetRiskFactor.UpdateCountdown:FireClient(player, 0)
+		end
+
+		-- Clear leftover bot threads from the previous round
+		for _, thread in ipairs(self._botThreads) do
+			if coroutine.status(thread) ~= "dead" then
+				task.cancel(thread)
+			end
+		end
+		table.clear(self._botThreads)
+
+		for _, entity in ipairs(self._playerOrder) do
+			if Bot.IsBot(entity) then
+				local thread = task.spawn(function()
+					Bot.TakeTurn(self, entity, {
+						ThinkDelayMin = 1.5,
+						ThinkDelayMax = 3.5,
+						DiscardThreshold = 5,
+					})
+				end)
+				table.insert(self._botThreads, thread)
+			end
+		end
+
+		-- Players should submit here!!!
+
 		-- Wait indefinitely for the first player to submit
 		while self._playersCommitted == 0 and not self._gameShouldEnd and not self._destroying do
 			task.wait(0.25)
@@ -147,12 +201,29 @@ function RiskFactor:StartRounds()
 				break
 			end
 
+			for _, player in ipairs(self._playerOrder) do
+				if typeof(player) == "string" then
+					continue
+				end
+				NetRiskFactor.UpdateCountdown:FireClient(player, remainingTime)
+			end
+
 			task.wait(1)
+		end
+
+		-- Hide countdown by setting it to 0
+		for _, player in ipairs(self._playerOrder) do
+			if typeof(player) == "string" then
+				continue
+			end
+			NetRiskFactor.UpdateCountdown:FireClient(player, 0)
 		end
 
 		if self._gameShouldEnd or self._destroying then
 			break
 		end
+
+		-- Players should no longer submit here
 
 		-- Penalize players who did not submit
 		for _, player in ipairs(self._playerOrder) do
@@ -186,6 +257,15 @@ function RiskFactor:StartRounds()
 			-- Player 2 wins the round
 			data2.Risk -= scoreDifference
 			data1.Risk += scoreDifference
+		end
+
+		-- Notify the client
+		for _, player in self.Players do
+			if typeof(player) == "string" then -- Bots don't need to know the game state
+				continue
+			end
+
+			NetRiskFactor.RoundResults:FireClient(player, self.playerData[player].Risk)
 		end
 
 		-- Check for a winner/loser
@@ -226,22 +306,116 @@ function RiskFactor:StartRounds()
 
 	-- Assign winner
 	for _, player in ipairs(self._playerOrder) do
+		if typeof(player) == "string" then -- Bots don't need to know the game state
+			continue
+		end
 		local data = self.playerData[player]
 
 		if data and data.Risk >= self.gameData.MaxRiskBeforeLoss then
-			-- Send win data
-        else
-            -- Send loss data
-        end
+			-- Loss
+			NetCommon.Results:FireClient(player, {
+				gameType = self.GameType,
+				players = self.Players,
+				nthPlace = 2,
+				winner = false,
+			})
+		else
+			-- Win
+			NetCommon.Results:FireClient(player, {
+				gameType = self.GameType,
+				players = self.Players,
+				nthPlace = 1,
+				winner = true,
+			})
+		end
 	end
 
 	self:End()
 end
 
 --[=[
+	Hydrates a player's client with the current hand, abilities, deck count and opponent cards
+]=]
+function RiskFactor:SyncPlayerState(player: Player | string)
+	local data = self.playerData[player]
+	if not data or not self.deck then
+		return
+	end
+
+	data.Hand:SyncIds()
+
+	if not Bot.IsBot(player) then
+		NetRiskFactor.UpdateHand:FireClient(player, data.Hand.Cards)
+		NetRiskFactor.UpdateTrumps:FireClient(player, data.Trumps)
+		NetRiskFactor.UpdateDeck:FireClient(player, #self.deck.Cards)
+		NetRiskFactor.UpdateHandAbilities:FireClient(player, {
+			CanPerformActions = data.Hand.CanPerformActions,
+			CanPerformDiscard = not data.Hand.DiscardDisabled,
+		})
+	end
+
+	for _, otherPlayer in ipairs(self._playerOrder) do
+		if otherPlayer ~= player and not Bot.IsBot(otherPlayer) then
+			NetRiskFactor.UpdateOpponentHand:FireClient(otherPlayer, data.Hand.CardIds)
+		end
+	end
+end
+
+--[=[
+	Player or bot event
+	Called on card commit
+]=]
+function RiskFactor:OnPlayerSubmitCard(player: Player | string, cardIndices: { number })
+	local data = self.playerData[player]
+	if not data or data.Committed or not data.Hand.CanPerformActions or self._gameShouldEnd then
+		return
+	end
+
+	local result = data.Hand:Play(cardIndices)
+	if result then
+		self:SyncPlayerState(player)
+	end
+end
+
+--[=[
+	Player or bot event
+	Called on card discard
+]=]
+function RiskFactor:OnPlayerDiscardCard(player: Player | string, cardIndices: { number })
+	local data = self.playerData[player]
+	if
+		not data
+		or data.Committed
+		or not data.Hand.CanPerformActions
+		or data.Hand.DiscardDisabled
+		or self._gameShouldEnd
+	then
+		print("lol")
+		return
+	end
+
+	data.Hand:Discard(cardIndices)
+end
+
+function RiskFactor:OnPlayerPlayTrump(player: Player | string, trumpIndex: number)
+	local data = self.playerData[player]
+	if not data or data.Committed or not data.Hand.CanPerformActions or self._gameShouldEnd then
+		return
+	end
+
+	local trump = data.Trumps[trumpIndex]
+	if not trump then
+		return
+	end
+
+	self:SyncPlayerState(player)
+end
+
+--[=[
     Called when a player leaves.
 ]=]
 function RiskFactor:PlayerLeft(player: Player)
+	Game.PlayerLeft(self, player)
 	self.playerData[player] = nil
 	self._gameShouldEnd = true
 end
@@ -253,11 +427,19 @@ end
 function RiskFactor:Cleanup()
 	self._gameShouldEnd = true
 
-	if self._roundThread and coroutine.status(self._roundThread) ~= "dead" then
+	local currentThread = coroutine.running()
+
+	if self._roundThread and self._roundThread ~= currentThread and coroutine.status(self._roundThread) ~= "dead" then
 		task.cancel(self._roundThread)
 	end
-
 	self._roundThread = nil
+
+	for _, thread in ipairs(self._botThreads) do
+		if thread ~= currentThread and coroutine.status(thread) ~= "dead" then
+			task.cancel(thread)
+		end
+	end
+	table.clear(self._botThreads)
 end
 
 return RiskFactor
