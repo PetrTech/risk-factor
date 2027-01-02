@@ -6,10 +6,11 @@ local ValidationHelpers = require("../Validation/Helpers")
 local Rooms = {}
 
 Rooms.CreateRoom = {
-    packet = Packet("CreateRoom", Packet.String, Packet.Boolean8), -- Game type, auto-fill enabled
+    packet = Packet("CreateRoom", Packet.String, Packet.Boolean8, Packet.Any), -- Game type, auto-fill enabled
     schema = t.tuple(
         t.literal("Risk Factor"),
-        t.boolean
+        t.boolean,
+        t.table
     ),
 }
 

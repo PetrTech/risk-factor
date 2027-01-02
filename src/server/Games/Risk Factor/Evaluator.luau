@@ -24,6 +24,48 @@ local RANK_VALUES = {
     A = 14,
 }
 
+local HAND_BASE_SCORES = {
+    ["High Card"] = 5,
+    ["Pair"] = 15,
+    ["Two Pair"] = 25,
+    ["Three of a Kind"] = 35,
+    ["Straight"] = 45,
+    ["Flush"] = 50,
+    ["Full House"] = 60,
+    ["Four of a Kind"] = 75,
+    ["Straight Flush"] = 100,
+    ["Five of a Kind"] = 110,
+    ["Flush House"] = 125,
+    ["Flush Five"] = 140,
+}
+
+--[=[
+    Creates an evaluation and converts hand strength into risk.
+]=]
+local function CreateEvaluation(
+    handType: string,
+    scoringCards: { Card.CardObject }
+): Evaluation
+
+    local baseScore = HAND_BASE_SCORES[handType]
+    local cardBonus = 0
+
+    for _, card in ipairs(scoringCards) do
+        cardBonus += RANK_VALUES[card.Rank]
+    end
+
+    local handStrength = baseScore + cardBonus
+
+    -- Convert hand strength into risk.
+    local risk = math.max(1, math.ceil(handStrength / 20))
+
+    return {
+        HandType = handType,
+        Score = risk,
+        ScoringCards = scoringCards,
+    }
+end
+
 --[=[
     Returns the highest-ranked card.
 ]=]
@@ -67,25 +109,6 @@ local function GetCardsByCount(
 
     for _, card in ipairs(cards) do
         if rankCounts[card.Rank] == targetCount then
-            table.insert(result, card)
-        end
-    end
-
-    return result
-end
-
---[=[
-    Returns cards matching a specific rank.
-]=]
-local function GetCardsOfRank(
-    cards: { Card.CardObject },
-    rank: string
-): { Card.CardObject }
-
-    local result = {}
-
-    for _, card in ipairs(cards) do
-        if card.Rank == rank then
             table.insert(result, card)
         end
     end
@@ -191,11 +214,7 @@ function Evaluator.Evaluate(
 
     -- Flush Five
     if allSuitMatch and allRankMatch then
-        return {
-            HandType = "Flush Five",
-            Score = 15,
-            ScoringCards = cards,
-        }
+        return CreateEvaluation("Flush Five", cards)
     end
 
     -- Flush House
@@ -204,38 +223,25 @@ function Evaluator.Evaluate(
         and rankGroups[1].Count == 3
         and rankGroups[2].Count == 2
     then
-        return {
-            HandType = "Flush House",
-            Score = 12,
-            ScoringCards = cards,
-        }
+        return CreateEvaluation("Flush House", cards)
     end
 
     -- Five of a Kind
     if #rankGroups == 1 then
-        return {
-            HandType = "Five of a Kind",
-            Score = 10,
-            ScoringCards = cards,
-        }
+        return CreateEvaluation("Five of a Kind", cards)
     end
 
     -- Straight Flush
     if isStraight and allSuitMatch then
-        return {
-            HandType = "Straight Flush",
-            Score = 9,
-            ScoringCards = cards,
-        }
+        return CreateEvaluation("Straight Flush", cards)
     end
 
     -- Four of a Kind
     if rankGroups[1].Count == 4 then
-        return {
-            HandType = "Four of a Kind",
-            Score = 8,
-            ScoringCards = GetCardsByCount(cards, rankCounts, 4),
-        }
+        return CreateEvaluation(
+            "Four of a Kind",
+            GetCardsByCount(cards, rankCounts, 4)
+        )
     end
 
     -- Full House
@@ -243,38 +249,25 @@ function Evaluator.Evaluate(
         and rankGroups[1].Count == 3
         and rankGroups[2].Count == 2
     then
-        return {
-            HandType = "Full House",
-            Score = 7,
-            ScoringCards = cards,
-        }
+        return CreateEvaluation("Full House", cards)
     end
 
     -- Flush
     if allSuitMatch then
-        return {
-            HandType = "Flush",
-            Score = 6,
-            ScoringCards = cards,
-        }
+        return CreateEvaluation("Flush", cards)
     end
 
     -- Straight
     if isStraight then
-        return {
-            HandType = "Straight",
-            Score = 5,
-            ScoringCards = cards,
-        }
+        return CreateEvaluation("Straight", cards)
     end
 
     -- Three of a Kind
     if rankGroups[1].Count == 3 then
-        return {
-            HandType = "Three of a Kind",
-            Score = 4,
-            ScoringCards = GetCardsByCount(cards, rankCounts, 3),
-        }
+        return CreateEvaluation(
+            "Three of a Kind",
+            GetCardsByCount(cards, rankCounts, 3)
+        )
     end
 
     -- Two Pair
@@ -282,30 +275,27 @@ function Evaluator.Evaluate(
         and rankGroups[1].Count == 2
         and rankGroups[2].Count == 2
     then
-        return {
-            HandType = "Two Pair",
-            Score = 3,
-            ScoringCards = GetCardsByCount(cards, rankCounts, 2),
-        }
+        return CreateEvaluation(
+            "Two Pair",
+            GetCardsByCount(cards, rankCounts, 2)
+        )
     end
 
     -- Pair
     if rankGroups[1].Count == 2 then
-        return {
-            HandType = "Pair",
-            Score = 2,
-            ScoringCards = GetCardsByCount(cards, rankCounts, 2),
-        }
+        return CreateEvaluation(
+            "Pair",
+            GetCardsByCount(cards, rankCounts, 2)
+        )
     end
 
     -- High Card
-    return {
-        HandType = "High Card",
-        Score = 1,
-        ScoringCards = {
+    return CreateEvaluation(
+        "High Card",
+        {
             Evaluator.GetHighestScoredCard(cards),
-        },
-    }
+        }
+    )
 end
 
 return Evaluator

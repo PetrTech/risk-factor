@@ -1,7 +1,6 @@
-local HttpService = game:GetService("HttpService")
-
 local Game = require("../Classes/Game")
 local Hand = require("@self/Hand")
+local Hooks = require("@self/Hooks")
 local Evaluator = require("@self/Evaluator")
 local Deck = require("@self/Deck")
 local Bot = require("@self/Bot")
@@ -22,9 +21,10 @@ function RiskFactor.new(dto: Game.GameCreationDTO)
 
 	self.playerData = {}
 	self.gameData = {
-		MaxRiskBeforeLoss = 25,
-		MaximumRoundTime = 10,
+		MaxRiskBeforeLoss = dto.Config.MaxRiskBeforeLoss or 20,
+		MaximumRoundTime = dto.Config.MaximumRoundTime or 20,
 	}
+	self.activeTrumps = {} -- format { player:Player|string; name:string; uuid:string; action:()->nil }
 
 	self.deck = nil
 
@@ -38,15 +38,43 @@ function RiskFactor.new(dto: Game.GameCreationDTO)
 end
 
 --[=[
+	Clears all trumps
+]=]
+function RiskFactor:ClearTrumps()
+	for _, trump in ipairs(self.activeTrumps) do
+		local callback = trump.callbacks and trump.callbacks.onDestroy
+
+		if typeof(callback) == "function" then
+			local success, err = pcall(callback, self, trump)
+
+			if not success then
+				warn("Failed to destroy trump:", trump.name, err)
+			end
+		end
+	end
+
+	table.clear(self.activeTrumps)
+
+	for _, player in ipairs(self._playerOrder) do
+		if Bot.IsBot(player) then
+			continue
+		end
+
+		NetRiskFactor.UpdateActiveTrumps:FireClient(player, {})
+	end
+end
+
+--[=[
     Creates and shuffles a fresh deck.
 ]=]
 function RiskFactor:CreateDeck()
 	self.deck = Deck.new(1)
+	self.deck:RegisterTrumps(self)
 	self.deck:Shuffle()
 end
 
 --[=[
-    Draws cards into a player's hand.
+    Draws cards into a player's hand.f
 ]=]
 function RiskFactor:DrawCards(player: Player, amount: number): boolean
 	local data = self.playerData[player]
@@ -62,13 +90,36 @@ function RiskFactor:DrawCards(player: Player, amount: number): boolean
 		return true
 	end
 
+	-- Force a new deck if this one somehow runs out (a really impossible edge case but whatever)
+	if #self.deck.Cards < amountToDraw then
+		self:CreateDeck()
+	end
+
 	local drawnCards = self.deck:Draw(amountToDraw)
+
+	-- Prevents the player from getting trumps on the first round or punishment
+	if amountToDraw < 8 then
+		local drawnTrumps = self.deck:DrawTrumps(player, amountToDraw)
+
+		for _, trump in ipairs(drawnTrumps) do
+			table.insert(data.Trumps, trump)
+		end
+	end
+
+	for _, plr in ipairs(self._playerOrder) do
+		if typeof(plr) == "string" then
+			continue
+		end
+		NetRiskFactor.UpdateDeck:FireClient(plr, #self.deck.Cards)
+	end
 
 	for _, card in ipairs(drawnCards) do
 		table.insert(data.Hand.Cards, card)
 	end
 
 	self:SyncPlayerState(player)
+
+	Hooks.OnCardsDrawn(self, player, drawnCards)
 
 	return #drawnCards == amountToDraw
 end
@@ -93,6 +144,8 @@ local function handleCardPlay(self, player: Player, cards: { Card.CardObject }, 
 	data.Committed = true
 
 	self._playersCommitted += 1
+
+	Hooks.OnCardsSubmitted(self, player, cards)
 
 	if typeof(player) ~= "string" then -- Bots don't need to know the game state
 		NetRiskFactor.Scored:FireClient(player, evaluation)
@@ -223,6 +276,9 @@ function RiskFactor:StartRounds()
 			break
 		end
 
+		Hooks.OnRoundEnd(self)
+		self:ClearTrumps()
+
 		-- Players should no longer submit here
 
 		-- Penalize players who did not submit
@@ -346,7 +402,17 @@ function RiskFactor:SyncPlayerState(player: Player | string)
 
 	if not Bot.IsBot(player) then
 		NetRiskFactor.UpdateHand:FireClient(player, data.Hand.Cards)
-		NetRiskFactor.UpdateTrumps:FireClient(player, data.Trumps)
+
+		local trumpList = {}
+		for _, trump in ipairs(data.Trumps) do
+			table.insert(trumpList, {
+				name = trump.name,
+				description = trump.description,
+				uuid = trump.uuid,
+			})
+		end
+
+		NetRiskFactor.UpdateTrumps:FireClient(player, trumpList)
 		NetRiskFactor.UpdateDeck:FireClient(player, #self.deck.Cards)
 		NetRiskFactor.UpdateHandAbilities:FireClient(player, {
 			CanPerformActions = data.Hand.CanPerformActions,
@@ -390,16 +456,50 @@ function RiskFactor:OnPlayerDiscardCard(player: Player | string, cardIndices: { 
 		or data.Hand.DiscardDisabled
 		or self._gameShouldEnd
 	then
-		print("lol")
 		return
 	end
 
 	data.Hand:Discard(cardIndices)
 end
 
+--[=[
+	Sends active trump card information to all clients.
+]=]
+function RiskFactor:SyncActiveTrumps()
+	for _, player in ipairs(self._playerOrder) do
+		if Bot.IsBot(player) then
+			continue
+		end
+
+		local activeTrumps = {}
+
+		for _, trump in ipairs(self.activeTrumps) do
+			table.insert(activeTrumps, {
+				name = trump.name,
+				description = trump.description,
+				uuid = trump.uuid,
+				isMine = trump.playedBy == player,
+			})
+		end
+
+		NetRiskFactor.UpdateActiveTrumps:FireClient(player, activeTrumps)
+	end
+end
+
+--[=[
+	Player or bot event
+	Called on trump card play
+]=]
 function RiskFactor:OnPlayerPlayTrump(player: Player | string, trumpIndex: number)
 	local data = self.playerData[player]
+
+	-- Validate game state
 	if not data or data.Committed or not data.Hand.CanPerformActions or self._gameShouldEnd then
+		return
+	end
+
+	-- Validate index
+	if typeof(trumpIndex) ~= "number" or trumpIndex % 1 ~= 0 or trumpIndex < 1 then
 		return
 	end
 
@@ -408,6 +508,35 @@ function RiskFactor:OnPlayerPlayTrump(player: Player | string, trumpIndex: numbe
 		return
 	end
 
+	-- Validate callback
+	local callbacks = trump.callbacks
+	if not callbacks or typeof(callbacks.onPlay) ~= "function" then
+		warn("Trump has no valid onPlay callback:", trump.name)
+		return
+	end
+
+	-- Remove before execution to prevent duplicate activation
+	table.remove(data.Trumps, trumpIndex)
+
+	-- Execute effect
+	local success, err = pcall(callbacks.onPlay, self, player)
+	if not success then
+		warn("Failed to play trump:", trump.name, err)
+		table.insert(data.Trumps, trump)
+		self:SyncPlayerState(player)
+		return
+	end
+
+	table.insert(self.activeTrumps, {
+		name = trump.name,
+		description = trump.description,
+		uuid = trump.uuid,
+		playedBy = player,
+		callbacks = trump.callbacks,
+	})
+	Hooks.OnTrumpPlayed(self, player, trump)
+
+	self:SyncActiveTrumps()
 	self:SyncPlayerState(player)
 end
 

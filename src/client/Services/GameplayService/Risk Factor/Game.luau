@@ -4,6 +4,7 @@ local Static = workspace:WaitForChild("Static"):WaitForChild("Risk Factor")
 local playerScripts = Players.LocalPlayer:WaitForChild("PlayerScripts")
 local servicesFolder = playerScripts:WaitForChild("Client"):WaitForChild("Services")
 
+local DeckAnimator = require(script.Parent.DeckAnimator)
 local ScreenRiskFactor = require("../../UIService/Screens/RiskFactor")
 local UIService = require(servicesFolder:WaitForChild("UIService"))
 local CameraService = require(servicesFolder:WaitForChild("CameraService"))
@@ -68,6 +69,10 @@ function Game.Init(gameState, players)
 	print("<Risk Factor> Initialize game")
 
 	Game.Cleanup()
+	
+	ScreenRiskFactor.Reset()
+
+	DeckAnimator.SetCards(13 * 4)
 
 	local cameraPart: BasePart = Static:WaitForChild("CameraView")
 	CameraService.SetCameraPosition(cameraPart.CFrame)

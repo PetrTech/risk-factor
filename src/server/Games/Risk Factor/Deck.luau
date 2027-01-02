@@ -1,3 +1,5 @@
+local HttpService = game:GetService("HttpService")
+local Trumps = require(script.Parent.Trumps)
 local Card = require('./Card')
 
 local Deck = {}
@@ -15,6 +17,10 @@ const RANKS = {
     "8", "9", "10", "J", "Q", "K", "A",
 }
 
+const TRUMPS = {
+
+}
+
 export type DeckObject = {
 	Cards: {Card.CardObject},
 	Rng: Random
@@ -29,6 +35,7 @@ function Deck.new(amountOfSets: number): DeckObject
     local self = setmetatable({}, Deck)
     self.Rng = Random.new()
     self.Cards = {}
+    self.TrumpList = {}
 
     for set = 1, amountOfSets do
         for _, suit in ipairs(SUITS) do
@@ -74,6 +81,45 @@ function Deck:Draw(amount: number)
     end
 
     return drawnCards
+end
+
+--[=[
+    Registers trumps.
+]=]
+function Deck:RegisterTrumps(game: any)
+    local definitions = Trumps(game)
+
+    for i, trump in ipairs(definitions) do
+        print("<Risk Factor.Deck> Trump definition:", i, trump.name)
+    end
+
+    self.TrumpList = definitions
+end
+
+--[=[
+    Unlike the regular deck, trumps are completely randomized
+    15% chance of drop per card draw
+]=]
+function Deck:DrawTrumps(player: Player, cards: number)
+    local ret = {}
+
+    assert(#self.TrumpList > 0, "Trump list is empty")
+
+    for i = 1, cards do
+        if math.random(1, 100) > 15 then
+            continue
+        end
+
+        local trump = table.clone(
+            self.TrumpList[math.random(1, #self.TrumpList)]
+        )
+
+        trump.uuid = HttpService:GenerateGUID(false)
+
+        table.insert(ret, trump)
+    end
+
+    return ret
 end
 
 return Deck

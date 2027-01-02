@@ -12,11 +12,12 @@ function NetworkService.Init()
     -- [[ Rooms ]]
     do
         -- Create Room
-        NetCommon.onServer(NetRooms.CreateRoom, function(player: Player, gameType: string, autoFill: boolean)
+        NetCommon.onServer(NetRooms.CreateRoom, function(player: Player, gameType: string, autoFill: boolean, config: any)
             RoomService.CreateGame(player, {
                 AutoFill = autoFill,
                 GameType = gameType,
-                Owner = player
+                Owner = player,
+                Config = config
             })
         end)
         -- Join Room

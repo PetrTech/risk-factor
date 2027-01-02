@@ -37,5 +37,6 @@ RiskFactor.UpdateOpponentHand = Packet("RF_UpdateOpponentHand", Packet.Any) -- I
 RiskFactor.UpdateCountdown = Packet("RF_UpdateCountdown", Packet.NumberU8) -- Seconds before the round is forcibly ended (0 means the countdown is hidden)
 RiskFactor.Scored = Packet("RF_Scored", Packet.Any) -- Server-side card hand evaluation to show on the client
 RiskFactor.RoundResults = Packet("RF_RoundResults", Packet.NumberS8) -- How far you are from losing the game (negative = good)
+RiskFactor.UpdateActiveTrumps = Packet("RF_UpdateActiveTrumps", Packet.Any) -- Updates the active trumps for both players (contains icon, name, description)
 
 return RiskFactor

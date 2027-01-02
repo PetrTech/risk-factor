@@ -81,11 +81,12 @@ local function createCard(ctx: Context, cData: CardObject, index: number, slotIn
 	card:SetAttribute("Hovered", false)
 	card:AddTag("PlayerCard")
 
-	card.Position = getDeckPos(ctx.StaticRoot)
+	local deckPos = getDeckPos(ctx.StaticRoot)
+	card.CFrame = CFrame.new(deckPos) * card.CFrame.Rotation
 	card.Parent = ctx.Folder
 
 	local targetPos = CardAnimator.GetSlotPosition(getHandOrigin(ctx.StaticRoot), slotIndex)
-	CardAnimator.EnableTilt(card)
+	CardAnimator.EnableTilt(card, deckPos)
 	CardAnimator.MoveTo(card, targetPos, CardAnimator.MOVE_TWEEN_INFO)
 	return card
 end

@@ -37,11 +37,12 @@ local function createOpponentCard(ctx: Context, cardId: string, index: number, s
 	card:SetAttribute("Index", index)
 	card:AddTag("OpponentCard")
 
-	card.Position = getDeckPos(ctx.StaticRoot)
+	local deckPos = getDeckPos(ctx.StaticRoot)
+	card.CFrame = CFrame.new(deckPos) * card.CFrame.Rotation
 	card.Parent = ctx.Folder
 
 	local targetPos = CardAnimator.GetSlotPosition(getOpponentOrigin(ctx.StaticRoot), slotIndex)
-	CardAnimator.EnableTilt(card)
+	CardAnimator.EnableTilt(card, deckPos)
 	CardAnimator.MoveTo(card, targetPos, CardAnimator.MOVE_TWEEN_INFO)
 	return card
 end

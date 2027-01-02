@@ -39,7 +39,7 @@ function Play.Init(state)
 					Text = "New Room with default settings",
 					LayoutOrder = 1,
 					OnClick = function()
-                        NetRooms.CreateRoom.packet:Fire("Risk Factor", true)
+                        NetRooms.CreateRoom.packet:Fire("Risk Factor", true, {})
 						print("creating room i think")
                         state.Open("Waiting")
 					end,

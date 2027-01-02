@@ -168,13 +168,13 @@ function Hand:Discard(
 	if not removedCards then
 		return
 	end
+	
+	if disableDiscard then
+		self.DiscardDisabled = true
+	end
 
 	if automaticallyDraw and #removedCards > 0 then
 		self.DrawCallback(#removedCards)
-	end
-
-	if disableDiscard then
-		self.DiscardDisabled = true
 	end
 
 	return removedCards

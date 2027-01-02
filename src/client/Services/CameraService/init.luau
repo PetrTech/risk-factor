@@ -60,7 +60,7 @@ local function heartbeat(delta)
 	CameraService._pitch = math.rad(-normY * CameraService.MaxLookAngle.X)
 
 	local safeDelta = math.min(delta, 1 / 15)
-	local cframeAlpha = 1 - math.exp(-10 * safeDelta)
+	local cframeAlpha = 1 - math.exp(-7.5 * safeDelta)
 
 	local targetCFrame = CameraService.CameraPosition * CFrame.fromOrientation(CameraService._pitch, CameraService._yaw, 0)
 	camera.CFrame = camera.CFrame:Lerp(targetCFrame, cframeAlpha)

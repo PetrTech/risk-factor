@@ -28,6 +28,7 @@ export type GameCreationDTO = {
 	GameType: string,
 	AutoFill: boolean,
 	Owner: Player, -- The player who's creating the game room
+	Config: any, -- gameData
 }
 
 --[=[
@@ -43,6 +44,7 @@ function Game.new(dto: GameCreationDTO, playerCount: number): GameObject
 	self.State = "waiting"
 	self.Owner = dto.Owner
 	self.Players = {}
+	self.gameData = dto.Config -- In implementations, double check all properties!!
 	self._destroying = false
 
 	self:Join(dto.Owner)
